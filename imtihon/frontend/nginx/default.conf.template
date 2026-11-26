@@ -1,0 +1,103 @@
+# Rendered by the official nginx image (envsubst) from /etc/nginx/templates/.
+# Variables: ${BACKEND_UPSTREAM}, ${DJANGO_ADMIN_URL}
+
+upstream django {
+    server ${BACKEND_UPSTREAM};
+}
+
+# Keep the scheme set by the host Nginx (TLS terminates there); fall back to ours.
+map $http_x_forwarded_proto $forwarded_proto {
+    default $http_x_forwarded_proto;
+    ""      $scheme;
+}
+
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ""      close;
+}
+
+server {
+    listen 80;
+    server_name _;
+    server_tokens off;
+
+    root /usr/share/nginx/html;
+    index index.html;
+
+    client_max_body_size 12m;   # CSV/JSON import (5 MB) + images (3 MB) with headroom
+
+    gzip on;
+    gzip_comp_level 5;
+    gzip_types text/plain text/css application/javascript application/json image/svg+xml;
+
+    # Security headers for the SPA
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self' wss: ws:; font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'" always;
+
+    proxy_set_header Host              $host;
+    proxy_set_header X-Real-IP         $remote_addr;
+    proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $forwarded_proto;
+
+    location = /healthz {
+        access_log off;
+        return 200 "ok\n";
+    }
+
+    # REST API
+    location /api/ {
+        proxy_pass http://django;
+        proxy_read_timeout 200s;   # AI generation can take a while
+    }
+
+    # Multiplayer WebSockets
+    location /ws/ {
+        proxy_pass http://django;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+
+    # Django admin (path configurable via DJANGO_ADMIN_URL)
+    location /${DJANGO_ADMIN_URL} {
+        proxy_pass http://django;
+    }
+
+    # Collected static files (served by WhiteNoise in the backend, cached here)
+    location /static/ {
+        proxy_pass http://django;
+        expires 30d;
+        add_header Cache-Control "public, max-age=2592000" always;
+    }
+
+    # User uploads (shared volume with the backend). Never executed, never sniffed.
+    location /media/ {
+        alias /srv/media/;
+        expires 7d;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Content-Security-Policy "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox" always;
+        location ~* \.(php|py|sh|cgi|pl|html?|svg|js)$ { deny all; }
+    }
+
+    # Hashed build assets: cache forever
+    location /assets/ {
+        expires 1y;
+        add_header Cache-Control "public, max-age=31536000, immutable" always;
+        try_files $uri =404;
+    }
+
+    # SPA: every other route returns index.html (never cached so deploys apply at once)
+    location / {
+        try_files $uri /index.html;
+        add_header Cache-Control "no-cache" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+        add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self' wss: ws:; font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'" always;
+    }
+}

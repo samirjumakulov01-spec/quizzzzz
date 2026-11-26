@@ -1,0 +1,18 @@
+# ALTERNATIVE (no Docker). Celery worker for background tasks (e-mails etc.)
+[Unit]
+Description=IMTIHON Celery worker
+After=network.target redis-server.service postgresql.service
+
+[Service]
+User=imtihon
+Group=imtihon
+WorkingDirectory=/srv/imtihon/backend
+EnvironmentFile=/srv/imtihon/backend/.env
+ExecStart=/srv/imtihon/backend/.venv/bin/celery -A config worker -l info --concurrency 2
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

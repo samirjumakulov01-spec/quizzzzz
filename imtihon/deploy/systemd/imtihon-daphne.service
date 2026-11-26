@@ -1,0 +1,22 @@
+# ALTERNATIVE (no Docker). Copy to /etc/systemd/system/, then:
+#   sudo systemctl daemon-reload && sudo systemctl enable --now imtihon-daphne
+[Unit]
+Description=IMTIHON Django (Daphne ASGI: HTTP + WebSockets)
+After=network.target postgresql.service redis-server.service
+Requires=postgresql.service redis-server.service
+
+[Service]
+User=imtihon
+Group=imtihon
+WorkingDirectory=/srv/imtihon/backend
+EnvironmentFile=/srv/imtihon/backend/.env
+ExecStart=/srv/imtihon/backend/.venv/bin/daphne --proxy-headers -b 127.0.0.1 -p 8000 config.asgi:application
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ReadWritePaths=/srv/imtihon/backend/media /srv/imtihon/backend/logs
+
+[Install]
+WantedBy=multi-user.target

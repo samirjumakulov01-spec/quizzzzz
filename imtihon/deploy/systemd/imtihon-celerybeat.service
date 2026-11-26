@@ -1,0 +1,18 @@
+# ALTERNATIVE (no Docker). Celery beat scheduler - run exactly ONE instance.
+[Unit]
+Description=IMTIHON Celery beat
+After=network.target redis-server.service
+
+[Service]
+User=imtihon
+Group=imtihon
+WorkingDirectory=/srv/imtihon/backend
+EnvironmentFile=/srv/imtihon/backend/.env
+ExecStart=/srv/imtihon/backend/.venv/bin/celery -A config beat -l info --schedule /tmp/imtihon-celerybeat-schedule
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

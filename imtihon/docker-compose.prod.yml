@@ -1,0 +1,108 @@
+# Production stack.
+#   docker compose -f docker-compose.prod.yml --env-file backend/.env up -d --build
+#
+# Only the "web" container is reachable, and only from the server itself
+# (127.0.0.1:8080). The host Nginx in front of it terminates HTTPS (certbot).
+# PostgreSQL, Redis and Django are on the private Docker network only.
+
+x-backend: &backend
+  build: ./backend
+  image: imtihon-backend:latest
+  env_file: ./backend/.env
+  environment:
+    DB_ENGINE: postgresql
+    POSTGRES_HOST: db
+    REDIS_URL: redis://redis:6379/0
+    LOG_TO_FILE: "False"
+    BEHIND_PROXY: "True"
+    NUM_PROXIES: "2"
+    MEDIA_ROOT: /app/media
+  volumes:
+    - media:/app/media
+  restart: unless-stopped
+  depends_on:
+    db:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "5" }
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-imtihon}
+      POSTGRES_USER: ${POSTGRES_USER:-imtihon}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in backend/.env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      retries: 20
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 20
+
+  backend:
+    <<: *backend
+    environment:
+      DB_ENGINE: postgresql
+      POSTGRES_HOST: db
+      REDIS_URL: redis://redis:6379/0
+      LOG_TO_FILE: "False"
+      BEHIND_PROXY: "True"
+      NUM_PROXIES: "2"
+      MEDIA_ROOT: /app/media
+      RUN_MIGRATIONS: "1"
+    expose:
+      - "8000"
+
+  worker:
+    <<: *backend
+    command: ["celery", "-A", "config", "worker", "-l", "info", "--concurrency", "2"]
+    healthcheck:
+      disable: true
+
+  beat:
+    <<: *backend
+    # Exactly ONE beat instance (scheduled tasks such as expiring stale attempts).
+    command: ["celery", "-A", "config", "beat", "-l", "info", "--schedule", "/tmp/celerybeat-schedule"]
+    healthcheck:
+      disable: true
+
+  web:
+    build: ./frontend
+    image: imtihon-web:latest
+    restart: unless-stopped
+    environment:
+      BACKEND_UPSTREAM: backend:8000
+      DJANGO_ADMIN_URL: ${DJANGO_ADMIN_URL:-django-admin/}
+    ports:
+      - "127.0.0.1:8080:80"
+    volumes:
+      - media:/srv/media:ro
+    depends_on:
+      - backend
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+
+volumes:
+  pgdata:
+  redisdata:
+  media:
